@@ -12,7 +12,8 @@ tests/fixtures/golden-1.4.json):
   for other printers only is not offered on the AD5X either
   (creator5_only_hidden);
 - the groups merged into Fluidd's and Mainsail's settings are the same
-  with no kiln_os info and with the info of each AD5X image the pack runs
+  (apart from the buttons added since, ADDED, each checked to sit right
+  after the button it follows) with no kiln_os info and with the info of each AD5X image the pack runs
   on (tests/fixtures/kiln-os-info-ad5x.json): no button is left out there.
 
 usage: python3 tests/test_golden.py
@@ -147,7 +148,7 @@ class Macros(unittest.TestCase):
                 os.path.abspath(os.environ["KILN_TOOLS"])))
         if not kiln:
             self.skipTest("no Kiln OS checkout")
-        with open(os.path.join(kiln, "klipper/extras/ad5x_plugins.py")) as f:
+        with open(G.kmp.plugin_manager(kiln)) as f:
             src = f.read()
         if "def _printer_keys" not in src:
             self.skipTest("Kiln OS checkout older than plugin API 1.22")
@@ -160,10 +161,37 @@ class Macros(unittest.TestCase):
         self.assertIn('add_object("kiln_plugins", obj)', src)
 
 
+# Buttons added to ui-groups.json after 1.4.0, with the release and the
+# macro they follow: on the AD5X they are new buttons, everything else in
+# the groups stays as 1.4.0 merged it (Groups compares without them)
+ADDED = {"KILN_NOZZLE_GUARD_SETUP": ("1.6.0", "KILN_NOZZLE_GUARD")}
+
+
+def without_added(spec):
+    spec = copy.deepcopy(spec)
+    for g in spec["groups"]:
+        g["macros"] = [m for m in g["macros"] if m["macro"] not in ADDED]
+    return spec
+
+
 class Groups(unittest.TestCase):
     def setUp(self):
         self.mod = G.component_module()
-        self.spec = self.mod.load_spec()
+        self.spec = without_added(self.mod.load_spec())
+
+    def test_added_buttons(self):
+        """Each added button is in ui-groups.json, in the group of the
+        macro it follows, right after it"""
+        for g in self.mod.load_spec()["groups"]:
+            names = [m["macro"] for m in g["macros"]]
+            for i, n in enumerate(names):
+                if n in ADDED:
+                    self.assertGreater(i, 0, n)
+                    self.assertEqual(names[i - 1], ADDED[n][1], n)
+        listed = [m["macro"] for g in self.mod.load_spec()["groups"]
+                  for m in g["macros"]]
+        for n in ADDED:
+            self.assertIn(n, listed)
 
     def check(self, spec):
         got = roundtrip(G.ui_record(self.mod, REC["ui_starts"], spec))

@@ -36,6 +36,15 @@ def read_cfg(path=CFG):
 CONFIG = read_cfg()
 
 
+def plugin_manager(kiln):
+    """Kiln OS's plugin manager (ad5x_plugins.py) in the checkout KILN:
+    klipper/common/extras/ (the per-printer layout), else klipper/extras/
+    (older trees); the first of them when neither is there"""
+    paths = [os.path.join(kiln, d, "ad5x_plugins.py")
+             for d in ("klipper/common/extras", "klipper/extras")]
+    return next((p for p in paths if os.path.isfile(p)), paths[0])
+
+
 def macro_vars(name):
     """A macro's variable_* values as Klipper exposes them"""
     sec = "gcode_macro " + name

@@ -39,7 +39,7 @@ def kiln_dir():
 def kiln_api(kiln):
     """the checkout's PLUGIN_API_VERSION, or None"""
     try:
-        with open(os.path.join(kiln, "klipper/extras/ad5x_plugins.py")) as f:
+        with open(kmp.plugin_manager(kiln)) as f:
             m = re.search(r'^PLUGIN_API_VERSION\s*=\s*["\']([0-9.]+)',
                           f.read(), re.M)
     except OSError:

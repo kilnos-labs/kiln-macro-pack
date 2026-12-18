@@ -497,6 +497,15 @@
           "example": "KILN_NOZZLE_GUARD ARM=1"
         },
         {
+          "macro": "KILN_NOZZLE_GUARD_SETUP",
+          "label": "Nozzle guard settings",
+          "idle_only": false,
+          "needs": [
+            "safety.nozzle_force"
+          ],
+          "example": "KILN_NOZZLE_GUARD_SETUP TIME=0.6"
+        },
+        {
           "macro": "KILN_RESUME_INTERRUPTED",
           "label": "Resume after power cut",
           "idle_only": true,

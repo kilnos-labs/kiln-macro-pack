@@ -1,5 +1,34 @@
 # Changelog
 
+## kiln-macro-pack 1.6.0 (Kiln OS plugin)
+
+Nozzle guard settings. Still needs plugin API 1.12 (Kiln OS v1.0.1); what is new shows only where
+the nozzle-guard plugin has it.
+
+- `KILN_NOZZLE_GUARD` reads each parameter by name, so Fluidd, Mainsail and HelixScreen show a field
+  for each: `ENABLE`, `ARM`, `THRESHOLD`, and new `SENSITIVITY=low|medium|high` (600, 300 or 150 g)
+  and `TIME=` (0.2 to 4 s: how long a push stays over the limit before the print pauses; the plugin
+  rounds it to its reading rate). A blank field leaves that setting as it is; before, a blank value
+  was an error. `TIME=` needs nozzle-guard 1.2.0 and is refused, with a message, on an older one;
+  `THRESHOLD=` and `SENSITIVITY=` together are refused. The messages and the line it sends are the
+  same as before for the parameters 1.5.0 had.
+- New `KILN_NOZZLE_GUARD_SETUP`: the nozzle guard's settings in a dialog. It shows on or off, the
+  limit, the trip time and the largest push this print, with preset buttons for the trip time
+  (0.4, 0.6, 1, 2 s) and the limit (Low 600, Medium 300, High 150 g; the one set is marked),
+  -50 g / +50 g and -0.2 s / +0.2 s (kept within 20 to 5000 g and 0.2 to 4 s; on a plugin reading
+  slower than 5 times a second the time step is one reading), and Switch on or off. Each button
+  sets its value and draws the dialog again with it. On nozzle-guard older than 1.2.0 nothing about
+  the trip time shows; with the plugin off the dialog says how to switch it on. Allowed during a
+  print, as `KILN_NOZZLE_GUARD` is.
+- `KILN_PLUGINS`: the nozzle-guard page has a **Settings** button (when the plugin is on) that opens
+  the dialog.
+- `ui-groups.json`: the dialog is in the During print group, after Nozzle guard. On the AD5X this
+  is one new button; the groups are otherwise as 1.4.0 made them (`tests/test_golden.py`).
+- Tests: with a Kiln OS checkout, `tests/test_golden.py` and `tests/test_names.py` find Kiln's plugin
+  manager (`ad5x_plugins.py`) in `klipper/common/extras/` (the per-printer layout) and fall back to
+  `klipper/extras/` (older trees). Before, the golden test failed on the new layout and the name
+  check skipped its plugin API checks there.
+
 ## kiln-macro-pack 1.5.0 (Kiln OS plugin)
 
 Ready for Kiln OS 1.3 (plugin API 1.22). On the AD5X nothing else changes: apart from Install more

@@ -173,7 +173,8 @@ class Numbers(unittest.TestCase):
 
     def test_guard_threshold(self):
         p = printer_with(**{"ad5x_nozzle_guard": {}})
-        for bad in BAD_NUMBERS + ("10",):
+        # blank is left as it is (a form's empty field), not an error
+        for bad in tuple(b for b in BAD_NUMBERS if b) + ("10", "5001"):
             with self.subTest(value=bad):
                 with self.assertRaises(ActionError):
                     render("KILN_NOZZLE_GUARD", {"THRESHOLD": bad}, p)
@@ -1125,6 +1126,311 @@ def two_extruders(active="extruder1"):
     p["configfile"]["settings"]["extruder_stepper belt"] = {}
     p["extruder1"] = {"target": 0., "temperature": 25.}
     return p
+
+
+def guard_status(version="1.2.0", **changes):
+    """printer.ad5x_nozzle_guard as the nozzle-guard plugin reports it:
+    1.2.0 with time and rate, 1.1.0 without them"""
+    st = {"enabled": True, "armed": False, "watching": False,
+          "suspended": "", "threshold": 300., "samples": 3,
+          "print_threshold": None, "sensitivity": "medium",
+          "print_peak": 42.4, "trips": 0, "last_trip": None}
+    if version == "1.2.0":
+        st.update(time=0.6, rate=5.)
+    st.update(changes)
+    return st
+
+
+def guard_printer(version="1.2.0", state_="standby", **changes):
+    return printer_with(**{"print_stats|state": state_,
+                           "ad5x_nozzle_guard": guard_status(version,
+                                                             **changes)})
+
+
+def guard_dialog(printer):
+    """KILN_NOZZLE_GUARD_SETUP with no parameter: it only calls the
+    helper; the helper's rendering is the dialog"""
+    run = render("KILN_NOZZLE_GUARD_SETUP", {}, printer)
+    assert run.names() == ["_KILN_MACRO_PACK_GUARD_SHOW"], run.lines
+    return Dialog(render("_KILN_MACRO_PACK_GUARD_SHOW", {}, printer))
+
+
+def nozzle_guard_cmd(sent, status):
+    """Stand-in for the plugin's NOZZLE_GUARD: what it saves"""
+    if "ENABLE" in sent:
+        status["enabled"] = sent["ENABLE"] == "1"
+    if "SENSITIVITY" in sent:
+        status["threshold"] = {"low": 600., "medium": 300.,
+                               "high": 150.}[sent["SENSITIVITY"]]
+    if "THRESHOLD" in sent:
+        status["threshold"] = float(sent["THRESHOLD"])
+    if "TIME" in sent:
+        step = 1. / status["rate"]
+        status["time"] = round(round(float(sent["TIME"]) / step) * step, 3)
+
+
+def run_button(button, printer):
+    """A dialog button as Klipper runs it: the macro renders, each line
+    runs in turn (a macro it calls renders only then, after the lines
+    before it changed the status); returns the dialog drawn last"""
+    pending = [kmp.parse(button[1])]
+    dialog = None
+    while pending:
+        cmd, params = pending.pop(0)
+        if cmd == "NOZZLE_GUARD":
+            nozzle_guard_cmd(params, printer["ad5x_nozzle_guard"])
+            continue
+        if not kmp.CONFIG.has_section("gcode_macro " + cmd):
+            continue            # RESPOND and the like: sent, nothing to do
+        run = render(cmd, params, printer)
+        if cmd == "_KILN_MACRO_PACK_GUARD_SHOW":
+            dialog = Dialog(run)
+        pending = list(run.cmds) + pending
+    return dialog
+
+
+class GuardSetup(unittest.TestCase):
+    def check_lines(self, d):
+        self.assertEqual(d.msgs[0], "action:prompt_end")
+        self.assertEqual(d.title, "Nozzle guard")
+        self.assertEqual(d.msgs[-1], "action:prompt_show")
+        self.assertEqual(d.footer, [
+            ("Close", "_KILN_MACRO_PACK_ASK_END", "secondary")]
+            if "plugin is off" not in d.texts[0] else [
+            ("Plugins", "KILN_PLUGINS", "primary"),
+            ("Close", "_KILN_MACRO_PACK_ASK_END", "secondary")])
+        for m in d.msgs:
+            for bad in '"\\\n\r#;*':
+                self.assertNotIn(bad, m)
+
+    def test_form_fields_by_name(self):
+        """Fluidd, Mainsail and HelixScreen list params.NAME: each
+        parameter by name, no loop over a list, defaults only ''"""
+        import re
+        for name, want in (
+                ("KILN_NOZZLE_GUARD",
+                 ["ENABLE", "ARM", "THRESHOLD", "SENSITIVITY", "TIME"]),
+                ("KILN_NOZZLE_GUARD_SETUP", ["ENABLE", "THRESHOLD", "TIME"])):
+            gcode = kmp.CONFIG.get("gcode_macro " + name, "gcode")
+            found = []
+            for n in re.findall(r"params\.([A-Z_]+)", gcode):
+                if n not in found:
+                    found.append(n)
+            self.assertEqual(found, want, name)
+            self.assertNotIn("for k in", gcode)
+            self.assertNotIn("params[", gcode)
+            for d in re.findall(r"params\.[A-Z_]+\|default\(([^)]*)\)",
+                                gcode):
+                self.assertEqual(d, "''", name)
+
+    def test_guard_pass_through(self):
+        p = guard_printer()
+        g = lambda params, p=p: render("KILN_NOZZLE_GUARD", params,
+                                       p).find("NOZZLE_GUARD")
+        self.assertEqual(g({}), [{}])
+        # blank fields are left as they are
+        self.assertEqual(g({"ENABLE": "", "ARM": "", "THRESHOLD": "",
+                            "SENSITIVITY": "", "TIME": ""}), [{}])
+        self.assertEqual(g({"TIME": "0.6"}), [{"TIME": "0.6"}])
+        self.assertEqual(g({"TIME": "1"}), [{"TIME": "1"}])
+        self.assertEqual(g({"TIME": "0.25"}), [{"TIME": "0.25"}])
+        self.assertEqual(g({"SENSITIVITY": "High"}),
+                         [{"SENSITIVITY": "high"}])
+        run = render("KILN_NOZZLE_GUARD", {
+            "TIME": "2", "SENSITIVITY": "low", "ARM": "1", "ENABLE": "1"}, p)
+        self.assertEqual(run.lines, [
+            "NOZZLE_GUARD ENABLE=1 ARM=1 SENSITIVITY=low TIME=2"])
+        for bad in tuple(b for b in BAD_NUMBERS if b) + ("0.1", "4.1"):
+            with self.subTest(time=bad):
+                with self.assertRaises(ActionError):
+                    render("KILN_NOZZLE_GUARD", {"TIME": bad}, p)
+        for params in ({"SENSITIVITY": "max"}, {"ARM": "2"},
+                       {"SENSITIVITY": "low", "THRESHOLD": "300"}):
+            with self.subTest(params=params):
+                with self.assertRaises(ActionError):
+                    render("KILN_NOZZLE_GUARD", params, p)
+
+    def test_old_plugin_refuses_time(self):
+        p = guard_printer("1.1.0")
+        with self.assertRaises(ActionError) as e:
+            render("KILN_NOZZLE_GUARD", {"TIME": "1"}, p)
+        self.assertIn("1.2.0", str(e.exception))
+        self.assertEqual(render("KILN_NOZZLE_GUARD", {"THRESHOLD": "200"},
+                                p).find("NOZZLE_GUARD"),
+                         [{"THRESHOLD": "200"}])
+        # a plugin without the sensitivity presets
+        p = printer_with(**{"ad5x_nozzle_guard": {"enabled": True}})
+        with self.assertRaises(ActionError):
+            render("KILN_NOZZLE_GUARD", {"SENSITIVITY": "low"}, p)
+
+    def test_on(self):
+        d = guard_dialog(guard_printer())
+        self.check_lines(d)
+        self.assertEqual(d.texts[0], "On. Limit 300 g, trip time 0.6 s. "
+                                     "Largest push this print 42 g.")
+        self.assertEqual(d.buttons, [
+            ("0.4 s", "KILN_NOZZLE_GUARD_SETUP TIME=0.4", "secondary"),
+            ("0.6 s", "KILN_NOZZLE_GUARD_SETUP TIME=0.6", "primary"),
+            ("1 s", "KILN_NOZZLE_GUARD_SETUP TIME=1", "secondary"),
+            ("2 s", "KILN_NOZZLE_GUARD_SETUP TIME=2", "secondary"),
+            ("Low 600 g", "KILN_NOZZLE_GUARD_SETUP THRESHOLD=600",
+             "secondary"),
+            ("Medium 300 g", "KILN_NOZZLE_GUARD_SETUP THRESHOLD=300",
+             "primary"),
+            ("High 150 g", "KILN_NOZZLE_GUARD_SETUP THRESHOLD=150",
+             "secondary"),
+            ("-50 g", "KILN_NOZZLE_GUARD_SETUP THRESHOLD=250", "secondary"),
+            ("+50 g", "KILN_NOZZLE_GUARD_SETUP THRESHOLD=350", "secondary"),
+            ("-0.2 s", "KILN_NOZZLE_GUARD_SETUP TIME=0.4", "secondary"),
+            ("+0.2 s", "KILN_NOZZLE_GUARD_SETUP TIME=0.8", "secondary"),
+            ("Switch off", "KILN_NOZZLE_GUARD_SETUP ENABLE=0", "warning")])
+        self.assertIn("KILN_NOZZLE_GUARD form", d.texts[-1])
+        self.assertIn("TIME= 0.2 to 4 s", d.texts[-1])
+        # Three button groups: trip time, limit presets, fine-tune
+        self.assertEqual(d.msgs.count("action:prompt_button_group_start"),
+                         3)
+        self.assertEqual(d.msgs.count("action:prompt_button_group_end"), 3)
+
+    def test_off_and_print_limit(self):
+        d = guard_dialog(guard_printer(enabled=False, threshold=450.,
+                                       time=1.4, print_threshold=200.,
+                                       print_peak=0.))
+        self.check_lines(d)
+        self.assertEqual(d.texts[0], "Off. Limit 450 g (this print 200 g), "
+                                     "trip time 1.4 s. Largest push this "
+                                     "print 0 g.")
+        self.assertEqual(d.button("Switch on"),
+                         ("Switch on", "KILN_NOZZLE_GUARD_SETUP ENABLE=1",
+                          "primary"))
+        # no preset matches: none marked
+        self.assertNotIn("primary", [b[2] for b in d.buttons
+                                     if b[0] != "Switch on"])
+
+    def test_clamped(self):
+        d = guard_dialog(guard_printer(threshold=5000., time=4.0))
+        self.assertEqual(d.button("+50 g")[1],
+                         "KILN_NOZZLE_GUARD_SETUP THRESHOLD=5000")
+        self.assertEqual(d.button("+0.2 s")[1],
+                         "KILN_NOZZLE_GUARD_SETUP TIME=4")
+        self.assertEqual(d.button("-0.2 s")[1],
+                         "KILN_NOZZLE_GUARD_SETUP TIME=3.8")
+        d = guard_dialog(guard_printer(threshold=40., time=0.2))
+        self.assertEqual(d.button("-50 g")[1],
+                         "KILN_NOZZLE_GUARD_SETUP THRESHOLD=20")
+        self.assertEqual(d.button("-0.2 s")[1],
+                         "KILN_NOZZLE_GUARD_SETUP TIME=0.2")
+        # a slower reading rate: the step is one reading
+        d = guard_dialog(guard_printer(rate=2., time=1.0))
+        self.assertEqual(d.button("+0.5 s")[1],
+                         "KILN_NOZZLE_GUARD_SETUP TIME=1.5")
+
+    def test_old_plugin_1_1_0(self):
+        """nozzle-guard 1.1.0 (no time or rate): nothing about time"""
+        p = guard_printer("1.1.0")
+        d = guard_dialog(p)
+        self.check_lines(d)
+        self.assertEqual(d.texts[0],
+                         "On. Limit 300 g. Largest push this print 42 g.")
+        for b in d.all_buttons():
+            self.assertNotIn("TIME", b[1])
+            self.assertFalse(b[0].endswith(" s"), b)
+        self.assertFalse(any("rip time" in t for t in d.texts))
+        self.assertNotIn("TIME=", d.texts[-1])
+        self.assertEqual(d.labels(), [
+            "Low 600 g", "Medium 300 g", "High 150 g", "-50 g", "+50 g",
+            "Switch off"])
+        # the oldest status (enabled only) still draws
+        d = guard_dialog(printer_with(**{"ad5x_nozzle_guard":
+                                         {"enabled": True}}))
+        self.check_lines(d)
+
+    def test_no_plugin(self):
+        p = printer_with()
+        self.assertNotIn("ad5x_nozzle_guard", p)
+        d = guard_dialog(p)
+        self.check_lines(d)
+        self.assertEqual(d.buttons, [])
+        self.assertIn("nozzle-guard plugin is off", d.texts[0])
+        self.assertIn("Enable", d.texts[0])
+        # a button pressed after the plugin went away: the message only
+        run = render("KILN_NOZZLE_GUARD_SETUP", {"THRESHOLD": "300"}, p)
+        self.assertEqual(run.names(), ["_KILN_MACRO_PACK_GUARD_SHOW"])
+        # KILN_NOZZLE_GUARD keeps its one line
+        self.assertEqual(render("KILN_NOZZLE_GUARD", {"TIME": "1"},
+                                p).lines,
+                         ['RESPOND MSG="KILN_NOZZLE_GUARD: the nozzle-guard '
+                          'plugin is off (PLUGIN_ENABLE NAME=nozzle-guard)"'])
+
+    def test_setup_applies_then_shows(self):
+        run = render("KILN_NOZZLE_GUARD_SETUP",
+                     {"TIME": "1", "THRESHOLD": "", "ENABLE": ""},
+                     guard_printer())
+        self.assertEqual(run.cmds, [("KILN_NOZZLE_GUARD", {"TIME": "1"}),
+                                    ("_KILN_MACRO_PACK_GUARD_SHOW", {})])
+        with self.assertRaises(ActionError):
+            # the value is checked by KILN_NOZZLE_GUARD
+            for c, prm in render("KILN_NOZZLE_GUARD_SETUP", {"TIME": "9"},
+                                 guard_printer()).cmds:
+                render(c, prm, guard_printer())
+
+    def test_every_button_redraws_with_its_value(self):
+        for version in ("1.2.0", "1.1.0"):
+            for b in guard_dialog(guard_printer(version)).all_buttons():
+                with self.subTest(version=version, button=b[0]):
+                    p = guard_printer(version)
+                    d = run_button(b, p)
+                    if b[1] == "_KILN_MACRO_PACK_ASK_END":
+                        self.assertIsNone(d)
+                        continue
+                    self.check_lines(d)
+                    st = p["ad5x_nozzle_guard"]
+                    # the new value is what the dialog shows and marks
+                    self.assertIn("Limit %d g" % st["threshold"],
+                                  d.texts[0])
+                    self.assertTrue(d.texts[0].startswith(
+                        "On." if st["enabled"] else "Off."))
+                    for x in d.buttons:
+                        if x[1].endswith("THRESHOLD=%d" % st["threshold"]) \
+                                and x[0][0] not in "+-":
+                            self.assertEqual(x[2], "primary")
+                    if version == "1.2.0":
+                        t = ("%.2f" % st["time"]).rstrip("0").rstrip(".")
+                        self.assertIn("trip time %s s" % t, d.texts[0])
+        p = guard_printer()
+        d = run_button(("", "KILN_NOZZLE_GUARD_SETUP TIME=2", ""), p)
+        self.assertEqual(d.button("2 s")[2], "primary")
+        self.assertEqual(d.button("0.6 s")[2], "secondary")
+
+    def test_during_a_print(self):
+        d = guard_dialog(guard_printer(state_="printing"))
+        self.assertIn("Switch off", d.labels())
+        run = render("KILN_NOZZLE_GUARD_SETUP", {"THRESHOLD": "250"},
+                     guard_printer(state_="printing"))
+        self.assertEqual(run.names()[0], "KILN_NOZZLE_GUARD")
+
+    def test_plugins_menu_settings(self):
+        p = plugins_printer()
+        st = p["ad5x_plugins"]
+        st["available"]["nozzle-guard"] = dict(
+            st["available"]["zmod-compat"], description="Pauses on a hit",
+            version="1.2.0")
+        st["enabled"].append("nozzle-guard")
+        p["ad5x_nozzle_guard"] = guard_status()
+        for s in ("standby", "printing"):
+            p["print_stats"]["state"] = s
+            d = page({"PLUGIN": "nozzle-guard"}, p)
+            self.assertEqual(d.button("Settings"),
+                             ("Settings", "KILN_NOZZLE_GUARD_SETUP",
+                              "primary"))
+            self.assertEqual(run_button(d.button("Settings"), p).title,
+                             "Nozzle guard")
+        # off: no Settings; other plugins: none
+        st["enabled"].remove("nozzle-guard")
+        p["print_stats"]["state"] = "standby"
+        self.assertNotIn("Settings",
+                         page({"PLUGIN": "nozzle-guard"}, p).labels())
+        self.assertNotIn("Settings",
+                         page({"PLUGIN": "notify"}, p).labels())
 
 
 class OtherPrinters(unittest.TestCase):
