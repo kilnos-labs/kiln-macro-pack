@@ -331,6 +331,12 @@
           "example": "Kiln OS: run the setup wizard again on the touch screen"
         },
         {
+          "macro": "KILN_BED_MESH",
+          "label": "Bed mesh",
+          "idle_only": true,
+          "example": "Kiln OS: heat, home, mesh and save, PROFILE= BED_TEMP= ADAPTIVE=1"
+        },
+        {
           "macro": "AUTO_FULL_BED_LEVEL",
           "label": "Full bed mesh",
           "idle_only": true,

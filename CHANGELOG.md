@@ -10,6 +10,8 @@
   TPE 9, by the loaded slot's material), 3 mm pulled back in the order of a Kiln colour change, 1
   second to fall, and only then the wipe. Back in the box 2 mm go forward again, so as much stays
   pulled back as before (1 mm).
+- The Calibration group has a **Bed mesh** button for `KILN_BED_MESH`, on Kiln OS releases that have
+  that macro (after v1.3.1-rc1; idea #10 by goldfinv).
 - New `COOL=0-30` for `KILN_PURGE`: the seconds of fan for one purge, e.g. `COOL=10` when a strand
   still hangs on. The times are `variable_cool` and `variable_material_cool` (`local.cfg`).
 

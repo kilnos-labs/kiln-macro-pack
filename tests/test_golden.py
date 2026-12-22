@@ -200,7 +200,8 @@ class Macros(unittest.TestCase):
 # Buttons added to ui-groups.json after 1.4.0, with the release and the
 # macro they follow: on the AD5X they are new buttons, everything else in
 # the groups stays as 1.4.0 merged it (Groups compares without them)
-ADDED = {"KILN_NOZZLE_GUARD_SETUP": ("1.6.0", "KILN_NOZZLE_GUARD")}
+ADDED = {"KILN_NOZZLE_GUARD_SETUP": ("1.6.0", "KILN_NOZZLE_GUARD"),
+         "KILN_BED_MESH": ("1.6.1", "SETUP_WIZARD")}
 
 
 def without_added(spec):
