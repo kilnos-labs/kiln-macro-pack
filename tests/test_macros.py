@@ -591,6 +591,45 @@ class Motion(unittest.TestCase):
         self.assertEqual(render("_KILN_MACRO_PACK_LIFT", {"Z": "10", "OUT": "1"},
                                 p).find("G1"), [{"Y": "220.0", "F": "3000"}])
 
+    def test_purge_cools_over_the_box(self):
+        """The strand cools and is pulled off before the head moves
+        (Discord report #19: the wipe dragged it out of the box)"""
+        run = render("KILN_PURGE", {})
+        cmds = [(c, p) for c, p in run.cmds]
+        push = cmds.index(("G1", {"E": "30.0", "F": "300"}))
+        wipe = run.names().index("_PURGE_WIPE")
+        self.assertEqual(cmds[push + 1:wipe], [
+            ("M400", {}), ("M106", {"S": "125"}), ("G4", {"P": "7000"}),
+            ("G1", {"E": "-3", "F": "300"}), ("G4", {"P": "1000"})])
+        # as much left pulled back as before (1 mm)
+        self.assertEqual(sum(float(p["E"]) for p in run.find("G1")
+                             if "E" in p), 29.)
+        # all E moves relative: between the M83 and the restore
+        names = run.names()
+        last = max(i for i, (c, p) in enumerate(cmds) if "E" in p)
+        self.assertLess(names.index("M83"), push)
+        self.assertLess(last, names.index("RESTORE_GCODE_STATE"))
+
+    def test_purge_cool_time(self):
+        def wait(mtype, params=None):
+            p = printer_with(**{"ifs_materials|slots|2|type": mtype})
+            return render("KILN_PURGE", params or {}, p).find("G4")[0]["P"]
+        for mtype, ms in (("PLA", "5000"), ("", "5000"), ("PETG", "7000"),
+                          ("petg-cf", "7000"), ("TPU", "9000"),
+                          ("TPU 95A", "9000"), (None, "5000")):
+            with self.subTest(type=mtype):
+                self.assertEqual(wait(mtype), ms)
+        self.assertEqual(wait("PETG", {"COOL": "10"}), "10000")
+        self.assertEqual(wait("PLA", {"COOL": "2.5"}), "2500")
+        self.assertEqual(wait("PLA", {"COOL": "0"}), "0")
+        for bad in ("-1", "31", "x", "", "nan"):
+            with self.subTest(cool=bad), self.assertRaises(ActionError):
+                render("KILN_PURGE", {"COOL": bad})
+        noifs = printer_with()
+        del noifs["ifs"], noifs["ifs_materials"]
+        self.assertEqual(render("KILN_PURGE", {}, noifs).find("G4")[0],
+                         {"P": "5000"})
+
     def test_purge(self):
         run = render("KILN_PURGE", {"LENGTH": "50"})
         names = run.names()
@@ -602,12 +641,14 @@ class Motion(unittest.TestCase):
         # Back into the box after the wipe (it ends in front of it): a pure
         # Y move, the fan already off; the nozzle stays hot over the box
         i = names.index("_PURGE_WIPE")
-        self.assertEqual(names[i:i + 4], ["_PURGE_WIPE", "M106", "G1", "M400"])
+        self.assertEqual(names[i:i + 6],
+                         ["_PURGE_WIPE", "M106", "G1", "G1",
+                          "RESTORE_GCODE_STATE", "M400"])
         self.assertEqual(run.cmds[i + 2], ("G1", {"Y": "229.0", "F": "3000"}))
         self.assertEqual(names[-1], "RESPOND")
         moved = printer_with(**{"gcode_macro _PURGE_BOX_POS|dy": -4.5})
         run = render("KILN_PURGE", {}, moved)
-        self.assertEqual(run.find("G1")[-1], {"Y": "224.5", "F": "3000"})
+        self.assertEqual(run.find("G1")[-2], {"Y": "224.5", "F": "3000"})
         # The next move out (KILN_PARK) leaves along Y first
         inbox = printer_with(**{"toolhead|position|y": 224.5,
                                 "toolhead|position|z": 5.,

@@ -1,5 +1,18 @@
 # Changelog
 
+## kiln-macro-pack 1.6.1 (Kiln OS plugin)
+
+- `KILN_PURGE` drops the strand in the purge box (reported by goldfinv on Discord, report #19,
+  thanks!). The strand stayed on the nozzle, the wipe dragged it out over the front of the box, and
+  the next move could take it into the print area. The fan got 2 seconds before the wipe, which is
+  about what it needs to reach its speed, and the filament was pulled back before the fan came on,
+  while the strand was still soft. Now, over the box: fan on, 5 seconds (PETG and PCTG 7, TPU and
+  TPE 9, by the loaded slot's material), 3 mm pulled back in the order of a Kiln colour change, 1
+  second to fall, and only then the wipe. Back in the box 2 mm go forward again, so as much stays
+  pulled back as before (1 mm).
+- New `COOL=0-30` for `KILN_PURGE`: the seconds of fan for one purge, e.g. `COOL=10` when a strand
+  still hangs on. The times are `variable_cool` and `variable_material_cool` (`local.cfg`).
+
 ## kiln-macro-pack 1.6.0 (Kiln OS plugin)
 
 Nozzle guard settings. Still needs plugin API 1.12 (Kiln OS v1.0.1); what is new shows only where

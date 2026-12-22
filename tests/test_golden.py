@@ -11,6 +11,8 @@ tests/fixtures/golden-1.4.json):
   change there is 1.5.0's (owner 2026-12-11): a catalog plugin declared
   for other printers only is not offered on the AD5X either
   (creator5_only_hidden);
+- KILN_PURGE's end is 1.6.1's (purge_drops_the_strand): the strand cools
+  over the box before the pull; nothing else in it changed;
 - the groups merged into Fluidd's and Mainsail's settings are the same
   (apart from the buttons added since, ADDED, each checked to sit right
   after the button it follows) with no kiln_os info and with the info of each AD5X image the pack runs
@@ -110,6 +112,38 @@ def creator5_only_hidden(record):
     return out
 
 
+OLD_PURGE_END = ["G1 E-1 F1800",
+                 "RESTORE_GCODE_STATE NAME=kiln_macro_pack_purge MOVE=0",
+                 "M106 S125", "G4 P2000", "_PURGE_WIPE", "M106 S0",
+                 "G1 Y229.0 F3000"]
+
+
+def purge_drops_the_strand(record, printers):
+    """The record with 1.6.1's end of KILN_PURGE in place of 1.4.0's: the
+    fan and the wait before the pull, 3 mm pulled, 2 put back in the box.
+    The wait is 7 s when the loaded slot holds PETG, else 5 s."""
+    out = copy.deepcopy(record)
+    changed = 0
+    for r in out:
+        if r[1] != "KILN_PURGE" or "lines" not in r[4]:
+            continue
+        lines, p = r[4]["lines"], printers[r[3]]
+        i = lines.index(OLD_PURGE_END[0])
+        y = lines[i + 6]
+        assert lines[i:i + 6] == OLD_PURGE_END[:6] and y[:4] == "G1 Y", r
+        slot = str(p.get("ifs", {}).get("channel", 0))
+        petg = "ifs" in p and p.get("ifs_materials", {}).get(
+            "slots", {}).get(slot, {}).get("type") == "PETG"
+        lines[i:i + 7] = [
+            "M400", "M106 S125", "G4 P%d" % (7000 if petg else 5000),
+            "G1 E-3 F300", "G4 P1000", "_PURGE_WIPE", "M106 S0", y,
+            "G1 E2 F300",
+            "RESTORE_GCODE_STATE NAME=kiln_macro_pack_purge MOVE=0"]
+        changed += 1
+    assert changed == 84, changed
+    return out
+
+
 def first_difference(got, want):
     """The first call that answers otherwise, as text, or None"""
     if len(got) != len(want):
@@ -133,12 +167,14 @@ class Macros(unittest.TestCase):
 
     def test_older_kiln_os(self):
         got = roundtrip(G.macros_record(REC["printers"]))
-        self.assertIsNone(first_difference(got, REC["macros"]))
+        self.assertIsNone(first_difference(got, purge_drops_the_strand(
+            REC["macros"], REC["printers"])))
 
     def test_kiln_os_1_3_on_the_ad5x(self):
         got = roundtrip(G.macros_record(REC["printers"], transform=api122))
         self.assertIsNone(first_difference(
-            got, creator5_only_hidden(REC["macros"])))
+            got, creator5_only_hidden(purge_drops_the_strand(
+                REC["macros"], REC["printers"]))))
 
     def test_1_22_status_is_kilns(self):
         """api122's keys are the ones Kiln OS's plugin manager reports

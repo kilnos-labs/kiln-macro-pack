@@ -45,11 +45,11 @@ def plugin_manager(kiln):
     return next((p for p in paths if os.path.isfile(p)), paths[0])
 
 
-def macro_vars(name):
+def macro_vars(name, cfg=None):
     """A macro's variable_* values as Klipper exposes them"""
     sec = "gcode_macro " + name
     out = {}
-    for k, v in CONFIG.items(sec):
+    for k, v in (cfg or CONFIG).items(sec):
         if k.startswith("variable_"):
             out[k[len("variable_"):]] = ast.literal_eval(v)
     return out
@@ -154,6 +154,9 @@ def render(name, params=None, printer=None, section="gcode_macro"):
            "action_respond_info": lambda msg: "",
            "action_call_remote_method":
                lambda method, **kw: remote.append((method, kw)) or ""}
+    if section == "gcode_macro":
+        # Klipper gives a macro its own variable_* by name
+        ctx = dict(macro_vars(name), **ctx)
     env = SandboxedEnvironment("{%", "%}", "{", "}")
     out = env.from_string(sec).render(ctx)
     lines = [l.strip() for l in out.splitlines() if l.strip()]

@@ -366,6 +366,8 @@ class Renderer:
                "action_respond_info": lambda msg: "",
                "action_call_remote_method":
                    lambda method, **kw: remote.append([method, kw]) or ""}
+        if section == "gcode_macro":
+            ctx = dict(kmp.macro_vars(name, self.cfg), **ctx)
         try:
             out = self.cache[key].render(ctx)
         except kmp.ActionError as e:
