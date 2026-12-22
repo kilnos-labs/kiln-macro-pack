@@ -121,7 +121,7 @@ def main():
                 m = re.match(r'^([A-Z_][A-Z0-9_]*)\b', line)
                 if m:
                     used.add(m.group(1))
-    standard = {"G1", "G4", "G28", "G90", "M83", "M104", "M109", "M140",
+    standard = {"G1", "M220", "M221", "SET_VELOCITY_LIMIT", "G4", "G28", "G90", "M83", "M104", "M109", "M140",
                 "M190", "M400", "RESPOND", "SET_LED", "SAVE_VARIABLE",
                 "SET_GCODE_VARIABLE", "UPDATE_DELAYED_GCODE",
                 "SAVE_GCODE_STATE", "RESTORE_GCODE_STATE",

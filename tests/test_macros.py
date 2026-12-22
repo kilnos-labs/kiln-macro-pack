@@ -565,8 +565,39 @@ class Motion(unittest.TestCase):
         p = printer_with(**{"toolhead|homed_axes": ""})
         self.assertEqual(render("KILN_PARK", {"WHERE": "center"}, p).names()[0],
                          "G28")
-        self.assertEqual(render("KILN_PURGE", {}, p).names()[:2],
-                         ["G28", "_KILN_MACRO_PACK_LIFT"])
+        self.assertEqual(render("KILN_PURGE", {}, p).names()[0], "G28")
+
+    def test_interrupted_print_before_homing(self):
+        """An interrupted print to continue: nothing homes (the bed would
+        go down); homed already, or a print that can't be continued any
+        more: as always"""
+        def p(homed, **resume):
+            return printer_with(**{"toolhead|homed_axes": homed,
+                                   "ad5x_resume": dict(
+                {"file": "part.gcode", "z": 12.4, "time": 1.}, **resume)})
+        for name in ("KILN_PURGE", "KILN_PARK"):
+            with self.subTest(name=name):
+                with self.assertRaises(ActionError) as cm:
+                    render(name, {}, p("", available=True))
+                self.assertIn(name + ": this would home", str(cm.exception))
+                self.assertIn("part.gcode", str(cm.exception))
+                self.assertNotIn("G28", render(name, {}, p(
+                    "xyz", available=True)).names())
+                self.assertIn("G28", render(name, {}, p(
+                    "", available=False, blocked="Z was homed")).names())
+                no = printer_with(**{"toolhead|homed_axes": ""})
+                del no["ad5x_resume"]
+                self.assertIn("G28", render(name, {}, no).names())
+
+    def test_interrupted_print_blocked(self):
+        p = printer_with(**{"ad5x_resume": {
+            "available": False, "blocked": "Z was homed after it stopped",
+            "file": "part.gcode", "z": 12.4, "time": 1.}})
+        with self.assertRaises(ActionError) as cm:
+            render("KILN_RESUME_INTERRUPTED", {"CONFIRM": "1"}, p)
+        self.assertIn("Z was homed", str(cm.exception))
+        self.assertEqual(render("KILN_CLEAR_INTERRUPTED", {"CONFIRM": "1"},
+                                p).names()[-1], "CLEAR_INTERRUPTED")
 
     def test_park_box_and_bad_where(self):
         run = render("KILN_PARK", {"WHERE": "box"})
@@ -610,6 +641,40 @@ class Motion(unittest.TestCase):
         self.assertLess(names.index("M83"), push)
         self.assertLess(last, names.index("RESTORE_GCODE_STATE"))
 
+    def test_purge_leaves_the_state_alone(self):
+        """Saved before the first move that sets G90, restored last; the
+        purge at 100 % speed and flow whatever M220/M221 were"""
+        for homed in ("xyz", ""):
+            names = render("KILN_PURGE", {}, printer_with(
+                **{"toolhead|homed_axes": homed})).names()
+            i = names.index("SAVE_GCODE_STATE")
+            self.assertEqual(names[:i], [] if homed else ["G28"])
+            self.assertEqual(names[i + 1:i + 4],
+                             ["M220", "M221", "_KILN_MACRO_PACK_LIFT"])
+            self.assertEqual(names[-3:], ["RESTORE_GCODE_STATE", "M400",
+                                          "RESPOND"])
+        run = render("KILN_PURGE", {})
+        self.assertEqual(run.find("M220") + run.find("M221"),
+                         [{"S": "100"}] * 2)
+
+    def test_purge_back_into_the_box_gently(self):
+        limits = {"max_velocity": 600., "max_accel": 20000.,
+                  "square_corner_velocity": 9., "minimum_cruise_ratio": .75}
+        p = printer_with(**{"gcode_macro _KILN_BOX_MOTION": {"accel": 5000}})
+        p["toolhead"].update(limits)
+        run = render("KILN_PURGE", {}, p)
+        i = run.names().index("_KILN_BOX_MOTION")
+        self.assertEqual(run.cmds[i + 1], ("G1", {"Y": "229.0",
+                                                  "F": "3000"}))
+        self.assertEqual(run.cmds[i + 2], ("SET_VELOCITY_LIMIT", {
+            "VELOCITY": "600.0", "ACCEL": "20000.0",
+            "SQUARE_CORNER_VELOCITY": "9.0",
+            "MINIMUM_CRUISE_RATIO": "0.75"}))
+        # Older Kiln OS (before plugin API 1.19)
+        names = render("KILN_PURGE", {}).names()
+        self.assertNotIn("_KILN_BOX_MOTION", names)
+        self.assertNotIn("SET_VELOCITY_LIMIT", names)
+
     def test_purge_cool_time(self):
         def wait(mtype, params=None):
             p = printer_with(**{"ifs_materials|slots|2|type": mtype})
@@ -633,8 +698,8 @@ class Motion(unittest.TestCase):
     def test_purge(self):
         run = render("KILN_PURGE", {"LENGTH": "50"})
         names = run.names()
-        self.assertEqual(names[:3], ["_KILN_MACRO_PACK_LIFT", "_PURGE_BOX",
-                                     "M109"])
+        self.assertEqual(names[3:6], ["_KILN_MACRO_PACK_LIFT", "_PURGE_BOX",
+                                      "M109"])
         self.assertEqual(run.find("M109"), [{"S": "245.0"}])  # loaded slot 2
         self.assertIn({"E": "50.0", "F": "300"}, run.find("G1"))
         self.assertIn("_PURGE_WIPE", names)

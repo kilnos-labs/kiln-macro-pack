@@ -112,6 +112,7 @@ def creator5_only_hidden(record):
     return out
 
 
+SAVE_PURGE = "SAVE_GCODE_STATE NAME=kiln_macro_pack_purge"
 OLD_PURGE_END = ["G1 E-1 F1800",
                  "RESTORE_GCODE_STATE NAME=kiln_macro_pack_purge MOVE=0",
                  "M106 S125", "G4 P2000", "_PURGE_WIPE", "M106 S0",
@@ -120,7 +121,8 @@ OLD_PURGE_END = ["G1 E-1 F1800",
 
 def purge_drops_the_strand(record, printers):
     """The record with 1.6.1's end of KILN_PURGE in place of 1.4.0's: the
-    fan and the wait before the pull, 3 mm pulled, 2 put back in the box.
+    fan and the wait before the pull, 3 mm pulled, 2 put back in the box;
+    and its start: the G-code state saved before the first move.
     The wait is 7 s when the loaded slot holds PETG, else 5 s."""
     out = copy.deepcopy(record)
     changed = 0
@@ -131,6 +133,12 @@ def purge_drops_the_strand(record, printers):
         i = lines.index(OLD_PURGE_END[0])
         y = lines[i + 6]
         assert lines[i:i + 6] == OLD_PURGE_END[:6] and y[:4] == "G1 Y", r
+        # saved before the first move; speed and flow at 100 %
+        assert lines[i - 3:i - 1] == [SAVE_PURGE, "M83"], r
+        del lines[i - 3]
+        j = lines.index("_KILN_MACRO_PACK_LIFT Z=5")
+        lines[j:j] = [SAVE_PURGE, "M220 S100", "M221 S100"]
+        i += 2
         slot = str(p.get("ifs", {}).get("channel", 0))
         petg = "ifs" in p and p.get("ifs_materials", {}).get(
             "slots", {}).get(slot, {}).get("type") == "PETG"

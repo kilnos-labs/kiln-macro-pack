@@ -10,6 +10,15 @@
   TPE 9, by the loaded slot's material), 3 mm pulled back in the order of a Kiln colour change, 1
   second to fall, and only then the wipe. Back in the box 2 mm go forward again, so as much stays
   pulled back as before (1 mm).
+- `KILN_PURGE` no longer follows the speed and flow factors (`M220`, `M221`): at 50 % flow it pushed
+  half the filament and pulled half as far. It also puts back the coordinate mode and feed rate it
+  found, and its last move into the box keeps to Kiln's gentle limits for box moves (Kiln OS v1.2.2
+  and newer).
+- `KILN_PURGE` and `KILN_PARK` stop before homing while an interrupted print (a power cut) waits to be
+  continued: homing sends the bed down, and the print could not go on where it stopped. The message
+  says to continue it (`KILN_RESUME_INTERRUPTED`) or give it up (`KILN_CLEAR_INTERRUPTED`).
+- `KILN_RESUME_INTERRUPTED` says why when Kiln OS can't continue the print any more (Z was homed or
+  moved; newer Kiln OS only), and `KILN_CLEAR_INTERRUPTED` forgets such a print too.
 - The Calibration group has a **Bed mesh** button for `KILN_BED_MESH`, on Kiln OS releases that have
   that macro (after v1.3.1-rc1; idea #10 by goldfinv).
 - New `COOL=0-30` for `KILN_PURGE`: the seconds of fan for one purge, e.g. `COOL=10` when a strand
