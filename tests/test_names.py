@@ -147,6 +147,10 @@ def main():
                   "with %s)" % (name, api, since),
                   name not in mine and name not in k_macros)
             continue
+        # after v1.3.1-rc1, without a new plugin API version
+        if name in ("KILN_BED_MESH",) and name not in k_macros:
+            print("skip ui-groups.json %s: not in this Kiln OS yet" % (name,))
+            continue
         check("ui-groups.json %s: exists" % (name,),
               name in mine or name in k_macros)
     public = {n for n in mine if not n.startswith("_")}

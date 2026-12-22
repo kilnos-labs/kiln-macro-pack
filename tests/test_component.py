@@ -112,7 +112,22 @@ class Fluidd(unittest.TestCase):
         path = os.path.join(kiln, "buildroot/board/ad5x/rootfs-overlay/usr/"
                             "share/ad5x/fluidd-macros.json")
         with open(path) as a, open(FIXTURE) as b:
-            self.assertEqual(json.load(a), json.load(b))
+            kilns, ours = json.load(a), json.load(b)
+        # The fixture is the newest Kiln OS's; these two came after
+        # v1.3.1-rc1 without a new plugin API version
+        text = json.dumps(kilns)
+        new = [n for n in ("PURGE_FILAMENT", "KILN_BED_MESH")
+               if '"%s"' % n not in text]
+
+        def without(x):
+            if isinstance(x, dict):
+                return {k: without(v) for k, v in x.items()}
+            if isinstance(x, list):
+                return [without(v) for v in x
+                        if not (v in new or isinstance(v, list) and v
+                                and v[0] in new)]
+            return x
+        self.assertEqual(kilns, without(ours))
 
     def test_kiln_default(self):
         cur = s66_fluidd()
